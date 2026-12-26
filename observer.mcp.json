@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "mcpServers": {
+    "worktree-observer": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:9/mcp/worktree-observer",
+      "headers": {},
+      "description": "Strictly read-only Git worktree, commit graph, task checklist, and agent session observer.",
+      "timeout": 30000
+    }
+  }
+}

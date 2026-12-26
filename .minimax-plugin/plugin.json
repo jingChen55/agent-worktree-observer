@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "name": "agent-worktree-observer",
+  "displayName": "Agent Worktree Observer",
+  "version": "0.1.0",
+  "description": "Read-only observability workbench for Git worktrees, commit DAGs, multi-agent sessions, task checklists, and live main-to-subagent Archify execution traces.",
+  "author": "Agent Worktree Observer",
+  "icon": "icon.png",
+  "category": "Code",
+  "exampleQueries": [
+    "Open Agent Worktree Observer to inspect active worktrees and Git commit graph",
+    "打开 Agent Worktree Observer 查看当前仓库的 Worktree 和 Agent 实时轨迹",
+    "Check which Git worktrees have uncommitted changes or active agent tasks"
+  ],
+  "apps": [],
+  "mcpServers": [
+    "observer.mcp.json"
+  ],
+  "skills": [
+    "skills/worktree-observer/SKILL.md"
+  ]
+}
