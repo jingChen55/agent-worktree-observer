@@ -2,18 +2,53 @@
 
 import { spawn } from 'node:child_process';
 import { randomInt } from 'node:crypto';
-import { access, mkdir, readFile, stat } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { createServer, request as httpRequest } from 'node:http';
-import { extname, join, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 
 const SURFACE_PATH = '/observer';
 const MCP_PATH = '/mcp/worktree-observer';
-const PLUGIN_VERSION = '0.1.0';
+const PLUGIN_VERSION = '0.2.0';
 const BACKEND_PORT_MIN = 39200;
 const BACKEND_PORT_MAX = 48900;
 const BACKEND_START_ATTEMPTS = 5;
 const BACKEND_READY_TIMEOUT_MS = 8000;
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
+const AUTO_DISCOVER_TTL_MS = 30_000;
+const MAX_AUTO_REGISTER = 12;
+
+const SKIP_DIR_NAMES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'vendor',
+  'target',
+  'Library',
+  'Applications',
+  'System',
+  'Program Files',
+  'Program Files (x86)',
+  'Windows',
+]);
+
+const HOME_CODE_DIRS = [
+  'code',
+  'Code',
+  'projects',
+  'Projects',
+  'workspace',
+  'Workspace',
+  'repos',
+  'Repos',
+  'dev',
+  'Dev',
+  'work',
+  'Work',
+  'git',
+  'Git',
+  'src',
+];
 
 const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
@@ -211,6 +246,12 @@ export async function start(context) {
   const activeUpstreamRequests = new Set();
   /** @type {Set<import('node:http').ServerResponse>} */
   const activeResponses = new Set();
+  /** @type {Promise<void> | null} */
+  let discoverPromise = null;
+  let lastDiscoverAt = 0;
+  const attemptedAutoPaths = new Set();
+  const autoDiscoverEnabled =
+    String(process.env.OBSERVER_AUTO_DISCOVER ?? 'true').toLowerCase() !== 'false';
 
   async function resolveBinaryPath() {
     const ext = process.platform === 'win32' ? '.exe' : '';
@@ -351,12 +392,135 @@ export async function start(context) {
     });
   }
 
+  async function collectSessionWorkspaceDirs() {
+    try {
+      let result = null;
+      if (context.capabilities?.has('session.list') && typeof context.session?.list === 'function') {
+        result = await context.session.list();
+      } else if (typeof context.session?.list === 'function') {
+        result = await context.session.list();
+      } else if (typeof context.agent?.sessions === 'function') {
+        result = await context.agent.sessions();
+      }
+      const sessions = Array.isArray(result?.sessions) ? result.sessions : [];
+      const seen = new Set();
+      const dirs = [];
+      for (const item of sessions) {
+        if (item?.isDefaultWorkspace) continue;
+        const raw = typeof item?.workspaceDir === 'string' ? item.workspaceDir.trim() : '';
+        if (!raw) continue;
+        const resolved = resolve(raw);
+        if (seen.has(resolved)) continue;
+        seen.add(resolved);
+        dirs.push(resolved);
+      }
+      return dirs;
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      context.logger.info(`observer.autodiscover.sessions_skipped ${code || 'unavailable'}`);
+      return [];
+    }
+  }
+
+  async function runAutoDiscovery() {
+    if (!autoDiscoverEnabled || disposed) return;
+
+    const existingRes = await callBackendJson('GET', '/api/v1/projects').catch(() => null);
+    const existingProjects = Array.isArray(existingRes?.data?.projects)
+      ? existingRes.data.projects
+      : [];
+    const registeredRoots = new Set(
+      existingProjects
+        .map((p) => (typeof p?.canonical_root === 'string' ? resolve(p.canonical_root) : ''))
+        .filter(Boolean),
+    );
+
+    const candidates = [];
+    const seenCandidates = new Set();
+    const pushCandidate = (repoRoot) => {
+      const normalized = resolve(repoRoot);
+      if (
+        !normalized ||
+        seenCandidates.has(normalized) ||
+        registeredRoots.has(normalized) ||
+        attemptedAutoPaths.has(normalized)
+      ) {
+        return;
+      }
+      seenCandidates.add(normalized);
+      candidates.push(normalized);
+    };
+
+    // Tier 1: Read active & recent MiniMax Code session workspaces (read-only session.read).
+    const sessionDirs = await collectSessionWorkspaceDirs();
+    for (const dir of sessionDirs) {
+      const gitRoot = await findGitRootUpward(dir);
+      if (gitRoot) {
+        pushCandidate(gitRoot);
+      }
+    }
+
+    // Tier 2: Fallback scan of common $HOME code directories when no projects exist yet.
+    const shouldScanHome =
+      (existingProjects.length === 0 && candidates.length === 0) ||
+      String(process.env.OBSERVER_SCAN_HOME ?? 'false').toLowerCase() === 'true';
+    if (shouldScanHome) {
+      const homeRepos = await discoverHomeGitRepos(MAX_AUTO_REGISTER);
+      for (const repoRoot of homeRepos) {
+        pushCandidate(repoRoot);
+      }
+    }
+
+    let registeredCount = 0;
+    for (const repoRoot of candidates.slice(0, MAX_AUTO_REGISTER)) {
+      if (disposed) break;
+      attemptedAutoPaths.add(repoRoot);
+      try {
+        const res = await callBackendJson('POST', '/api/v1/projects', { path: repoRoot });
+        if (res.status >= 200 && res.status < 300) {
+          registeredCount += 1;
+        }
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        context.logger.warn(`observer.autodiscover.register_failed ${detail}`);
+      }
+    }
+
+    if (registeredCount > 0) {
+      context.logger.info(`observer.autodiscover.registered count=${registeredCount}`);
+    }
+  }
+
+  async function ensureAutoDiscovery(force = false) {
+    if (!autoDiscoverEnabled || disposed) return;
+    const now = Date.now();
+    if (!force && lastDiscoverAt > 0 && now - lastDiscoverAt < AUTO_DISCOVER_TTL_MS) {
+      return;
+    }
+    if (discoverPromise) {
+      await discoverPromise;
+      return;
+    }
+    discoverPromise = runAutoDiscovery()
+      .catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        context.logger.warn(`observer.autodiscover.failed ${detail}`);
+      })
+      .finally(() => {
+        lastDiscoverAt = Date.now();
+        discoverPromise = null;
+      });
+    await discoverPromise;
+  }
+
   async function executeMcpTool(toolName, args) {
     const params = isPlainObject(args) ? args : {};
     switch (toolName) {
       case 'observer_get_overview':
+        await ensureAutoDiscovery();
         return callBackendJson('GET', '/api/v1/overview');
       case 'observer_list_projects':
+        await ensureAutoDiscovery();
         return callBackendJson('GET', '/api/v1/projects');
       case 'observer_register_project': {
         const repoPath = typeof params.path === 'string' ? params.path.trim() : '';
@@ -569,6 +733,14 @@ export async function start(context) {
       return;
     }
 
+    const reqUrl = new URL(req.url ?? '/', 'http://miniapp.local');
+    if (
+      req.method === 'GET' &&
+      (reqUrl.pathname === '/api/v1/projects' || reqUrl.pathname === '/api/v1/overview')
+    ) {
+      await ensureAutoDiscovery();
+    }
+
     const forwardHeaders = {};
     for (const key of ['accept', 'content-type', 'content-length', 'cache-control', 'last-event-id']) {
       const val = req.headers[key];
@@ -740,6 +912,94 @@ export async function start(context) {
 
 function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function hasGitEntry(dir) {
+  try {
+    await stat(join(dir, '.git'));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasGitDirectory(dir) {
+  try {
+    const info = await stat(join(dir, '.git'));
+    return info.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function findGitRootUpward(startDir) {
+  let current = resolve(startDir);
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (await hasGitEntry(current)) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+async function discoverHomeGitRepos(limit) {
+  const home = homedir();
+  if (!home) return [];
+
+  const found = [];
+  const seenBases = new Set();
+
+  for (const name of HOME_CODE_DIRS) {
+    if (found.length >= limit) break;
+    const base = resolve(home, name);
+    const key = base.toLowerCase();
+    if (seenBases.has(key)) continue;
+    seenBases.add(key);
+
+    let level1;
+    try {
+      level1 = await readdir(base, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of level1) {
+      if (found.length >= limit) break;
+      if (!entry.isDirectory()) continue;
+      if (entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
+      if (SKIP_DIR_NAMES.has(entry.name) || entry.name.endsWith('-worktrees')) continue;
+
+      const candidate = join(base, entry.name);
+      if (await hasGitDirectory(candidate)) {
+        found.push(candidate);
+        continue;
+      }
+
+      // Check one level deeper for workspace wrappers like ~/code/my-project/<repo>/.git
+      let level2;
+      try {
+        level2 = await readdir(candidate, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const nested of level2) {
+        if (found.length >= limit) break;
+        if (!nested.isDirectory()) continue;
+        if (nested.name.startsWith('.') || nested.name.startsWith('_')) continue;
+        if (SKIP_DIR_NAMES.has(nested.name) || nested.name.endsWith('-worktrees')) continue;
+
+        const nestedCandidate = join(candidate, nested.name);
+        if (await hasGitDirectory(nestedCandidate)) {
+          found.push(nestedCandidate);
+        }
+      }
+    }
+  }
+
+  return found;
 }
 
 function sendJson(res, status, payload) {

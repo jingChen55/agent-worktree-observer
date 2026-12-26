@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "engines": {
-    "mcode": ">=3.1.2"
+    "mcode": ">=3.1.6"
   },
   "artifacts": {
     "client": [
@@ -30,5 +30,8 @@
       "server": "worktree-observer",
       "path": "/mcp/worktree-observer"
     }
+  ],
+  "agentAccess": [
+    "session.read"
   ]
 }

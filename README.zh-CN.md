@@ -11,13 +11,14 @@
 
 ## 安装方式（MiniMax Code）
 
-1. 在 MiniMax Code 桌面端打开 **插件管理（Plugins）** → **导入本地插件（Import Local Plugin）**；
-2. 选择打包生成的 `agent-worktree-observer.zip`（或直接选择解压后的 `agent-worktree-observer/` 目录）；
-3. 启用插件后，在对话中输入「打开 Agent Worktree Observer 查看当前仓库的 Worktree 和 Agent 实时轨迹」，或点击侧边栏 MiniApp 入口即可打开工作台；
-4. 在工作台左上角点击「项目与 Worktree」抽屉 →「注册仓库」，添加任意本地 Git 仓库即可开始只读观测。
+1. 在 MiniMax Code 桌面端打开 **插件（Plugins）** → 点击 **创建（Create）** → **Mini App** → **从 Git 仓库导入**；
+2. 粘贴仓库地址 `https://github.com/jingChen55/agent-worktree-observer` 并启用；
+3. 启用后，在对话中输入「打开 Agent Worktree Observer」即可直接打开工作台；
+4. **免手动注册**：插件会自动读取当前及最近 MiniMax Code 会话的项目工作区（并兜底扫描 `~/code`、`~/projects` 等常见代码目录），打开即可直接看到仓库、Worktree 与 Git 提交树；如需添加其他冷门路径，仍可在左上角抽屉手动「注册仓库」。
 
 ## 数据与权限边界
 
+- **只读会话工作区读取（`session.read`）**：仅用于读取 MiniMax Code 对话绑定的项目路径（`workspaceDir`）以实现自动发现，不读取对话提示词或模型回复；你随时可在 MiniMax Code 插件详情里关闭该权限（关闭后自动降级为常见代码目录只读扫描）。
 - **本地数据隔离**：SQLite 数据文件保存在 MiniMax Code 分配的私有目录 `context.dataDir/observer.sqlite` 中。
-- **严格只读观测**：对用户显式注册的 Git 仓库仅执行只读扫描，绝不修改 Git 分支、工作区文件或控制外部 Agent 进程。
+- **严格只读观测**：对发现或注册的 Git 仓库仅执行只读扫描，绝不修改 Git 分支、工作区文件或控制外部 Agent 进程。
 - **纯本机回环通信**：仅监听 `127.0.0.1`，不上传任何代码、提示词或凭证。

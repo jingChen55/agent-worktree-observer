@@ -9,7 +9,9 @@ Use this skill whenever the user wants to inspect Git worktree status, branch to
 
 ## Capabilities
 
-This plugin bundles both:
+This plugin automatically discovers local Git repositories from active/recent MiniMax Code workspaces (via read-only `session.read`) and common developer directories (`~/code`, `~/projects`, `~/workspace`, etc.), so users do not need to manually register projects before inspecting them.
+
+It bundles both:
 
 1. **Interactive MiniApp Workbench (`/observer`)**
    - **Overview**: Unified Git commit DAG with attached worktree cards, clean/dirty working-tree indicators, observed agent sessions, redacted activity feed, and provider health.
