@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "agent-worktree-observer",
   "displayName": "Agent Worktree Observer",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Zero-config, read-only observability workbench for Git worktrees, commit DAGs, multi-agent sessions, task checklists, and live Archify execution traces. Automatically discovers active MiniMax Code project workspaces and local Git repositories.",
   "author": "Agent Worktree Observer",
   "icon": "icon.png",

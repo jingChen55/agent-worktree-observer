@@ -9,7 +9,7 @@ import { dirname, extname, join, resolve, sep } from 'node:path';
 
 const SURFACE_PATH = '/observer';
 const MCP_PATH = '/mcp/worktree-observer';
-const PLUGIN_VERSION = '0.2.0';
+const PLUGIN_VERSION = '0.2.1';
 const BACKEND_PORT_MIN = 39200;
 const BACKEND_PORT_MAX = 48900;
 const BACKEND_START_ATTEMPTS = 5;
